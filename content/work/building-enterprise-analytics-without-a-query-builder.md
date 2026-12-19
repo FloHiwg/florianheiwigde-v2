@@ -34,21 +34,11 @@ This was a practical decision about the feature we were building. We wanted to s
 
 ## Why we chose ClickHouse
 
-Choosing SQL was only half the database decision. We also needed to decide where those queries should run.
+We wanted customers to ask a question, see a chart, and keep exploring. That needs fast queries across months of call data and numbers that are still fresh. ClickHouse gave us that combination, with a reporting delay of a couple of minutes.
 
-We picked ClickHouse for analytical query performance and the ability to report on data only a couple of minutes behind the application. Query speed and data freshness were separate requirements: the charts needed to load quickly, and the numbers needed to reflect recent activity. A couple of minutes of reporting delay was acceptable for this feature.
+PostgreSQL stays our application database. [ClickPipes](https://clickhouse.com/docs/integrations/clickpipes/postgres) copies changes into ClickHouse, where we run the analytical queries. That keeps reporting load separate from the application. Dashboard definitions stay in PostgreSQL.
 
-The reporting workload is a good fit for a [column-oriented database](https://clickhouse.com/docs/intro). A chart might scan months of calls, read a few columns, and aggregate the results by agent, day, or outcome. Separating that workload also gives us room to tune analytics without making every reporting decision a decision about the application database.
-
-PostgreSQL remains our application database. We copy selected tables into ClickHouse through [ClickPipes](https://clickhouse.com/docs/integrations/clickpipes/postgres), using change data capture to carry inserts, updates, and deletes into the analytics store. Dashboard and chart definitions stay in PostgreSQL; their data queries run against ClickHouse.
-
-There is a cost to that separation. A record written in PostgreSQL doesn't appear in a dashboard in the same transaction. The replication pipeline can fall behind, and we have another database to operate. We need to distinguish a genuinely empty result from data that hasn't arrived yet.
-
-Updates need attention too. The replicated tables use `ReplacingMergeTree` with a version column. Updated rows can coexist with older versions until ClickHouse merges them. For current-state reads, `FINAL` resolves those versions at query time; queries also need to handle the replication deletion marker. Otherwise a chart can double-count a call or include a record removed from the source. We include these rules in Charlie's SQL guidance.
-
-We also build derived tables for expensive query patterns. One example stores call fields and extracted outcome values together, populated by a materialized view. That avoids repeatedly joining calls to expanded outcome rows when the question can be answered from one row per call. The derived table needs a historical backfill as well as a path for new data, and charts only benefit when their SQL actually uses it.
-
-ClickHouse gave us a suitable place to run these queries. We still had to understand the queries people were asking it to run.
+We still have to watch replication lag and tune expensive queries. For example, we use a materialized view to store call fields and outcome values together, so charts can avoid repeatedly joining them.
 
 ## We kept control over the charts
 

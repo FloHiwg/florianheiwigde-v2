@@ -1,6 +1,6 @@
 ---
 title: "Building Enterprise Analytics in 2026: Why We Skipped the Query Builder"
-date: 2026-12-19
+date: 2026-11-30
 description: "How we built flexible analytics at telli with SQL, Charlie, and a chart catalog, and why we decided against a visual query builder."
 tags:
   - "Enterprise analytics"

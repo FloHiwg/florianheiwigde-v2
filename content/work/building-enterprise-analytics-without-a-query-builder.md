@@ -34,11 +34,7 @@ This was a practical decision about the feature we were building. We wanted to s
 
 ## Why we chose ClickHouse
 
-We wanted customers to ask a question, see a chart, and keep exploring. That needs fast queries across months of call data and numbers that are still fresh. ClickHouse gave us that combination, with a reporting delay of a couple of minutes.
-
-PostgreSQL stays our application database. [ClickPipes](https://clickhouse.com/docs/integrations/clickpipes/postgres) copies changes into ClickHouse, where we run the analytical queries. That keeps reporting load separate from the application. Dashboard definitions stay in PostgreSQL.
-
-We still have to watch replication lag and tune expensive queries. For example, we use a materialized view to store call fields and outcome values together, so charts can avoid repeatedly joining them.
+We chose ClickHouse for query speed and data freshness. Letting customers ask for any breakdown is only useful if the queries come back quickly enough to keep exploring. We also wanted reporting data to be no more than a couple of minutes behind the application, so customers could use the dashboards to understand what was happening during the day.
 
 ## We kept control over the charts
 

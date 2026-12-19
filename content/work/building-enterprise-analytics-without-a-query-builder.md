@@ -32,13 +32,15 @@ This was a practical decision about the feature we were building. We wanted to s
 
 {{< figure src="/images/enterprise-analytics-create-dashboard.webp" alt="telli's New Dashboard dialog offering a blank dashboard, a template, or Build with Charlie" caption="Customers can start with a template or tell Charlie what they want to measure. Screenshot from telli's analytics launch." class="blog-post-figure" >}}
 
-## PostgreSQL for the application, ClickHouse for analytics
+## Why we chose ClickHouse
 
 Choosing SQL was only half the database decision. We also needed to decide where those queries should run.
 
-PostgreSQL remains our application database. We copy selected tables into ClickHouse through [ClickPipes](https://clickhouse.com/docs/integrations/clickpipes/postgres), using change data capture to carry inserts, updates, and deletes into the analytics store. Dashboard and chart definitions stay in PostgreSQL; their data queries run against ClickHouse.
+We picked ClickHouse for analytical query performance and the ability to report on data only a couple of minutes behind the application. Query speed and data freshness were separate requirements: the charts needed to load quickly, and the numbers needed to reflect recent activity. A couple of minutes of reporting delay was acceptable for this feature.
 
 The reporting workload is a good fit for a [column-oriented database](https://clickhouse.com/docs/intro). A chart might scan months of calls, read a few columns, and aggregate the results by agent, day, or outcome. Separating that workload also gives us room to tune analytics without making every reporting decision a decision about the application database.
+
+PostgreSQL remains our application database. We copy selected tables into ClickHouse through [ClickPipes](https://clickhouse.com/docs/integrations/clickpipes/postgres), using change data capture to carry inserts, updates, and deletes into the analytics store. Dashboard and chart definitions stay in PostgreSQL; their data queries run against ClickHouse.
 
 There is a cost to that separation. A record written in PostgreSQL doesn't appear in a dashboard in the same transaction. The replication pipeline can fall behind, and we have another database to operate. We need to distinguish a genuinely empty result from data that hasn't arrived yet.
 

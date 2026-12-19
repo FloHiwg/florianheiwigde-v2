@@ -1,7 +1,7 @@
 ---
 title: "Building Enterprise Analytics in 2026: Why We Skipped the Query Builder"
 date: 2026-11-30
-description: "How we built flexible analytics at telli with SQL, Charlie, and a chart catalog, and why we decided against a visual query builder."
+description: "How we built enterprise analytics at telli with SQL, ClickHouse, row-level access control, and Charlie instead of a visual query builder."
 tags:
   - "Enterprise analytics"
   - "Product development"
@@ -32,6 +32,22 @@ This was a practical decision about the feature we were building. We wanted to s
 
 {{< figure src="/images/enterprise-analytics-create-dashboard.webp" alt="telli's New Dashboard dialog offering a blank dashboard, a template, or Build with Charlie" caption="Customers can start with a template or tell Charlie what they want to measure. Screenshot from telli's analytics launch." class="blog-post-figure" >}}
 
+## PostgreSQL for the application, ClickHouse for analytics
+
+Choosing SQL was only half the database decision. We also needed to decide where those queries should run.
+
+PostgreSQL remains our application database. We copy selected tables into ClickHouse through [ClickPipes](https://clickhouse.com/docs/integrations/clickpipes/postgres), using change data capture to carry inserts, updates, and deletes into the analytics store. Dashboard and chart definitions stay in PostgreSQL; their data queries run against ClickHouse.
+
+The reporting workload is a good fit for a [column-oriented database](https://clickhouse.com/docs/intro). A chart might scan months of calls, read a few columns, and aggregate the results by agent, day, or outcome. Separating that workload also gives us room to tune analytics without making every reporting decision a decision about the application database.
+
+There is a cost to that separation. A record written in PostgreSQL doesn't appear in a dashboard in the same transaction. The replication pipeline can fall behind, and we have another database to operate. We need to distinguish a genuinely empty result from data that hasn't arrived yet.
+
+Updates need attention too. The replicated tables use `ReplacingMergeTree` with a version column. Updated rows can coexist with older versions until ClickHouse merges them. For current-state reads, `FINAL` resolves those versions at query time; queries also need to handle the replication deletion marker. Otherwise a chart can double-count a call or include a record removed from the source. We include these rules in Charlie's SQL guidance.
+
+We also build derived tables for expensive query patterns. One example stores call fields and extracted outcome values together, populated by a materialized view. That avoids repeatedly joining calls to expanded outcome rows when the question can be answered from one row per call. The derived table needs a historical backfill as well as a path for new data, and charts only benefit when their SQL actually uses it.
+
+ClickHouse gave us a suitable place to run these queries. We still had to understand the queries people were asking it to run.
+
 ## We kept control over the charts
 
 We made a different choice for visualization. Charlie has a catalog of chart types and can configure them to show the results of a query. He can't generate an arbitrary visualization inside the dashboard.
@@ -54,11 +70,29 @@ Take conversion rate. Are we counting calls or distinct contacts? A contact migh
 
 The agent needs context about the data model and those definitions. Being able to produce valid SQL doesn't resolve an ambiguous business question. We still have to make the relationships understandable and help the user establish what a metric means.
 
-The execution layer also remains our responsibility. Account permissions have to hold regardless of the SQL the agent writes. Queries need limits, results need to fit the chart configuration, and failures need to give the agent enough information to try a useful correction.
+There is a technical contract between the query and the visualization as well. The SQL returns columns; the chart configuration maps those columns to categories, values, axes, or Sankey edges. We validate the result and those bindings before rendering. That lets Charlie change the query and presentation together while keeping the renderer predictable.
 
-Performance doesn't disappear either. In our ClickHouse work, queries combining calls and outcomes needed their own investigation. We had to look at the workload and test different ways of organizing the data. Making a query easier to create doesn't make it cheaper to run.
+## Row-level access belongs in the database
 
-These are areas where I would rather spend engineering time. They affect every dashboard, including ones whose requirements we haven't heard yet.
+Giving an agent SQL access makes tenant isolation a concrete part of the design. A missing account filter must never turn a customer's chart into a query across everyone's data.
+
+Our backend resolves the account from authenticated access and runs the query with that account's read-only ClickHouse credentials. [Row policies](https://clickhouse.com/docs/sql-reference/statements/create/row-policy) restrict the rows that identity can read from the permitted tables. A simplified example, using a dummy account, looks like this:
+
+```sql
+CREATE ROW POLICY demo_account_calls
+ON analytics.calls
+FOR SELECT USING
+    account_id = toUUID('00000000-0000-0000-0000-000000000001')
+TO demo_account_reader;
+```
+
+This illustrates one table's policy, rather than a complete access setup. The reader also needs read-only privileges, and every table exposed to customer queries needs the appropriate policy and grants. That includes derived tables added later for performance.
+
+With that boundary in place, omitting `WHERE account_id = ...` from the generated SQL doesn't broaden the rows the reader can access. We don't depend on Charlie remembering the filter. The backend supplies credentials for each request, even when requests share a connection pool, and rejects missing or mismatched account credentials.
+
+We bind runtime values such as date ranges, timezone, and the selected agent as query parameters. They let a saved chart respond to dashboard controls. The database identity and row policies provide the account boundary independently of those parameters.
+
+Read-only access still allows expensive queries. We enforce execution-time and result-size limits, and validate the returned table before passing it to the chart renderer. A query returning one number can still scan a lot of data, so monitoring query duration, failures, and memory use remains part of operating the feature.
 
 ## Back to the customer's weekly report
 
